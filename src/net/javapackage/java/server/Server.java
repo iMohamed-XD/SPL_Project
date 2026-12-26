@@ -1,4 +1,4 @@
-package net.javapackage.java;
+package net.javapackage.java.server;
 
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
