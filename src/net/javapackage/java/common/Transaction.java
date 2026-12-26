@@ -3,23 +3,23 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 
 public class Transaction {
+    private int transactionNumber;
     private String creditAccountNumber;
     private String depositAccountNumber; // null for a withdrawal
-    private int transactionNumber;
     private BigDecimal amount;
     private LocalDate date;
     private TransactionType type;
 
     public Transaction(
+            int transactionNumber,
             String creditAccountNumber,
             String depositAccountNumber,
-            int transactionNumber,
             BigDecimal amount,
             LocalDate date,
             TransactionType type) {
+        this.transactionNumber = transactionNumber;
         this.creditAccountNumber = creditAccountNumber;
         this.depositAccountNumber = depositAccountNumber;
-        this.transactionNumber = transactionNumber;
         this.amount = amount;
         this.date = date;
         this.type = type;
