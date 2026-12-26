@@ -24,6 +24,7 @@ public class BankDatabase {
     private final List<Transaction> transactions = new ArrayList<>();
     private final Path accountsFile;
     private final Path transactionsFile;
+    private int nextTransactionNumber = 1;
 
     public BankDatabase(Path accountsFile, Path transactionsFile) throws IOException {
         this.accountsFile = Objects.requireNonNull(accountsFile, "accountsFile");
@@ -32,6 +33,13 @@ public class BankDatabase {
         loadTransactions();
     }
 
+    public synchronized int getTransactionCount() {
+        return transactions.size();
+    }
+
+    public synchronized int getAccountCount() {
+        return accounts.size();
+    }
     private void loadAccounts() throws IOException {
         try (BufferedReader reader = Files.newBufferedReader(accountsFile)) {
             String line;
@@ -76,10 +84,119 @@ public class BankDatabase {
                         throw invalidRow(transactionsFile, lineNumber);
                     }
                     transactions.add(transaction);
+                    nextTransactionNumber = Math.max(nextTransactionNumber,
+                            transaction.getTransactionNumber() + 1);
                 } catch (RuntimeException e) {
                     throw invalidRow(transactionsFile, lineNumber, e);
                 }
             }
+        }
+    }
+
+    public synchronized Account copyAccount(String accountNumber) {
+        Account account = accounts.get(accountNumber);
+        if (account == null) {
+            throw new IllegalArgumentException("Account not found");
+        }
+        return new Account(
+            account.getFullName(),
+            account.getAccountNumber(),
+            account.getBalance(),
+            account.getCurrency(),
+            account.getDate(),
+            account.getPIN()
+        );
+    }
+
+    public void validateAmount(BigDecimal amount){
+        if(amount == null || amount.signum() <= 0){
+            throw new IllegalArgumentException("Invalid amount");
+        }
+    }
+
+    public synchronized void deposit(String accountNumber, BigDecimal amount) throws IOException {
+        validateAmount(amount);
+        Account oldAccount = accounts.get(accountNumber);
+        if (oldAccount == null) {
+            throw new IllegalArgumentException("Account not found");
+        }
+        Account updated = accountWithBalance(oldAccount, oldAccount.getBalance().add(amount));
+        Transaction transaction = new Transaction(nextTransactionNumber, null, accountNumber,
+                amount, LocalDate.now(), TransactionType.DEPOSIT);
+        commitFinancialChange(Map.of(accountNumber, oldAccount), Map.of(accountNumber, updated), transaction);
+    }
+
+    public synchronized void withdraw(String accountNumber, BigDecimal amount) throws IOException {
+        validateAmount(amount);
+        Account oldAccount = accounts.get(accountNumber);
+        if (oldAccount == null) {
+            throw new IllegalArgumentException("Account not found");
+        }
+        BigDecimal balance = oldAccount.getBalance();
+        if (balance.compareTo(amount) < 0) {
+            throw new IllegalArgumentException("Insufficient funds");
+        }
+        Account updated = accountWithBalance(oldAccount, balance.subtract(amount));
+        Transaction transaction = new Transaction(nextTransactionNumber, accountNumber, null,
+                amount, LocalDate.now(), TransactionType.WITHDRAWAL);
+        commitFinancialChange(Map.of(accountNumber, oldAccount), Map.of(accountNumber, updated), transaction);
+    }
+
+    public synchronized void transfer(String sourceAccountNumber, String destinationAccountNumber, BigDecimal amount) throws IOException {
+        validateAmount(amount);
+        Account oldSourceAccount = accounts.get(sourceAccountNumber);
+        Account oldDestinationAccount = accounts.get(destinationAccountNumber);
+        if (oldSourceAccount == null || oldDestinationAccount == null) {
+            throw new IllegalArgumentException("Account(s) not found");
+        }
+        if (sourceAccountNumber.equals(destinationAccountNumber)) {
+            throw new IllegalArgumentException("Source and destination accounts cannot be the same");
+        }
+        BigDecimal sourceBalance = oldSourceAccount.getBalance();
+        BigDecimal destinationBalance = oldDestinationAccount.getBalance();
+
+        if (sourceBalance.compareTo(amount) < 0) {
+            throw new IllegalArgumentException("Insufficient funds");
+        }
+        Account updatedSource = accountWithBalance(oldSourceAccount, sourceBalance.subtract(amount));
+        Account updatedDestination = accountWithBalance(oldDestinationAccount, destinationBalance.add(amount));
+        Transaction transaction = new Transaction(nextTransactionNumber, sourceAccountNumber,
+                destinationAccountNumber, amount, LocalDate.now(), TransactionType.TRANSFER);
+        commitFinancialChange(
+                Map.of(sourceAccountNumber, oldSourceAccount, destinationAccountNumber, oldDestinationAccount),
+                Map.of(sourceAccountNumber, updatedSource, destinationAccountNumber, updatedDestination),
+                transaction);
+    }
+
+    private static Account accountWithBalance(Account account, BigDecimal balance) {
+        return new Account(account.getFullName(), account.getAccountNumber(), balance,
+                account.getCurrency(), account.getDate(), account.getPIN());
+    }
+
+    private void commitFinancialChange(Map<String, Account> previousAccounts,
+            Map<String, Account> updatedAccounts, Transaction transaction) throws IOException {
+        byte[] accountsBefore = Files.readAllBytes(accountsFile);
+        byte[] transactionsBefore = Files.readAllBytes(transactionsFile);
+        accounts.putAll(updatedAccounts);
+        transactions.add(transaction);
+        try {
+            saveAccounts();
+            saveTransactions();
+            nextTransactionNumber++;
+        } catch (IOException failure) {
+            accounts.putAll(previousAccounts);
+            transactions.remove(transaction);
+            try {
+                Files.write(accountsFile, accountsBefore);
+            } catch (IOException rollbackFailure) {
+                failure.addSuppressed(rollbackFailure);
+            }
+            try {
+                Files.write(transactionsFile, transactionsBefore);
+            } catch (IOException rollbackFailure) {
+                failure.addSuppressed(rollbackFailure);
+            }
+            throw failure;
         }
     }
 
@@ -138,7 +255,13 @@ public class BankDatabase {
                 throw new IllegalArgumentException("Transaction number already exists");
         }
         transactions.add(transaction);
-        try { saveTransactions(); } catch (IOException e) { transactions.remove(transaction); throw e; }
+        try {
+            saveTransactions();
+            nextTransactionNumber = Math.max(nextTransactionNumber, transaction.getTransactionNumber() + 1);
+        } catch (IOException e) {
+            transactions.remove(transaction);
+            throw e;
+        }
     }
 
     private void saveAccounts() throws IOException {
