@@ -117,7 +117,7 @@ public class Server extends JFrame {
                             () -> acceptClients(listener, clientHandlers),
                             "socket-server-acceptor");
                     acceptor.start();
-                } catch (InterruptedException _) {
+                } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     startupFailed("Server startup was interrupted");
                 } catch (ExecutionException e) {
