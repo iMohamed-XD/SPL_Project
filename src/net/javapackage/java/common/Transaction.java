@@ -1,8 +1,10 @@
 package net.javapackage.java.common;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.io.Serializable;
 
-public class Transaction {
+public class Transaction implements Serializable {
+    private static final long serialVersionUID = 1L;
     private int transactionNumber;
     private String creditAccountNumber;
     private String depositAccountNumber; // null for a withdrawal

@@ -264,6 +264,56 @@ public class BankDatabase {
         }
     }
 
+    public synchronized int nextTransactionNumber() {
+        int max = 0;
+        for (Transaction transaction : transactions) {
+            max = Math.max(max, transaction.getTransactionNumber());
+        }
+        return max + 1;
+    }
+
+    /** Applies a balance change and records it as one protected database operation. */
+    public synchronized void commitBalanceChange(Account updatedAccount, Transaction transaction) throws IOException {
+        Objects.requireNonNull(updatedAccount, "updatedAccount");
+        Objects.requireNonNull(transaction, "transaction");
+        Account previous = accounts.put(updatedAccount.getAccountNumber(), updatedAccount);
+        transactions.add(transaction);
+        try {
+            saveAccounts();
+            saveTransactions();
+        } catch (IOException e) {
+            if (previous == null) {
+                accounts.remove(updatedAccount.getAccountNumber());
+            } else {
+                accounts.put(updatedAccount.getAccountNumber(), previous);
+            }
+            transactions.remove(transaction);
+            throw e;
+        }
+    }
+
+    /** Applies both sides of a transfer and records it as one protected database operation. */
+    public synchronized void commitTransfer(Account updatedSource, Account updatedDestination,
+                                             Transaction transaction) throws IOException {
+        Objects.requireNonNull(updatedSource, "updatedSource");
+        Objects.requireNonNull(updatedDestination, "updatedDestination");
+        Objects.requireNonNull(transaction, "transaction");
+        Account previousSource = accounts.put(updatedSource.getAccountNumber(), updatedSource);
+        Account previousDestination = accounts.put(updatedDestination.getAccountNumber(), updatedDestination);
+        transactions.add(transaction);
+        try {
+            saveAccounts();
+            saveTransactions();
+        } catch (IOException e) {
+            if (previousSource == null) accounts.remove(updatedSource.getAccountNumber());
+            else accounts.put(updatedSource.getAccountNumber(), previousSource);
+            if (previousDestination == null) accounts.remove(updatedDestination.getAccountNumber());
+            else accounts.put(updatedDestination.getAccountNumber(), previousDestination);
+            transactions.remove(transaction);
+            throw e;
+        }
+    }
+
     private void saveAccounts() throws IOException {
         List<String> lines = new ArrayList<>();
         lines.add("# fullName|accountNumber|balance|currency|openDate|pin");

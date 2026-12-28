@@ -1,84 +1,85 @@
 package net.javapackage.java.client;
 
 import java.awt.BorderLayout;
+import java.awt.CardLayout;
 import java.awt.FlowLayout;
-import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.InputStreamReader;
-import java.io.PrintWriter;
-import java.net.Socket;
-import java.util.concurrent.ExecutionException;
+
 import javax.swing.JButton;
 import javax.swing.JFrame;
 import javax.swing.JLabel;
+import javax.swing.JOptionPane;
 import javax.swing.JPanel;
-import javax.swing.JScrollPane;
-import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 
+import net.javapackage.java.client.ui.DashboardPanel;
+import net.javapackage.java.client.ui.LoginPanel;
+import net.javapackage.java.client.ui.StatementPanel;
+import net.javapackage.java.client.ui.TransferPanel;
+
 public class Client extends JFrame {
     private static final String DEFAULT_HOST = "localhost";
-    private static final int DEFAULT_PORT = 10000;
-    private static final String DISCONNECTED_STATUS = "Disconnected";
+    private static final int DEFAULT_PORT = 9320;
 
+    private final ClientConnection connection = new ClientConnection();
     private final JTextField hostField = new JTextField(DEFAULT_HOST, 12);
-    private final JTextField portField = new JTextField(
-            Integer.toString(DEFAULT_PORT), 6);
-    private final JTextField messageField = new JTextField();
+    private final JTextField portField = new JTextField(Integer.toString(DEFAULT_PORT), 6);
+    private final JLabel statusLabel = new JLabel("Disconnected");
     private final JButton connectButton = new JButton("Connect");
     private final JButton disconnectButton = new JButton("Disconnect");
-    private final JButton sendButton = new JButton("Send");
-    private final JTextArea conversationArea = new JTextArea();
-    private final JLabel statusLabel = new JLabel(DISCONNECTED_STATUS);
 
-    private transient Socket socket;
-    private transient BufferedReader serverInput;
-    private transient PrintWriter serverOutput;
-    private boolean closing;
+    private final CardLayout cardLayout = new CardLayout();
+    private final JPanel cards = new JPanel(cardLayout);
+    private final LoginPanel loginPanel = new LoginPanel(this);
+    private final DashboardPanel dashboardPanel = new DashboardPanel(this);
+    private final TransferPanel transferPanel = new TransferPanel(this);
+    private final StatementPanel statementPanel = new StatementPanel(this);
+
+    private String accountNumber;
 
     public Client() {
-        super("Socket Client");
+        super("Banking ATM Client");
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
-        setSize(560, 420);
+        setSize(760, 520);
         setLocationRelativeTo(null);
 
-        conversationArea.setEditable(false);
-        JPanel connectionControls = new JPanel(new FlowLayout(FlowLayout.LEFT));
-        connectionControls.add(new JLabel("Host:"));
-        connectionControls.add(hostField);
-        connectionControls.add(new JLabel("Port:"));
-        connectionControls.add(portField);
-        connectionControls.add(connectButton);
-        connectionControls.add(disconnectButton);
-        connectionControls.add(statusLabel);
+        JPanel connectionPanel = new JPanel(new FlowLayout(FlowLayout.LEFT));
+        connectionPanel.add(new JLabel("Host:"));
+        connectionPanel.add(hostField);
+        connectionPanel.add(new JLabel("Port:"));
+        connectionPanel.add(portField);
+        connectionPanel.add(connectButton);
+        connectionPanel.add(disconnectButton);
+        connectionPanel.add(statusLabel);
+        add(connectionPanel, BorderLayout.NORTH);
 
-        JPanel messageControls = new JPanel(new BorderLayout(6, 0));
-        messageControls.add(messageField, BorderLayout.CENTER);
-        messageControls.add(sendButton, BorderLayout.EAST);
+        cards.add(loginPanel, "login");
+        cards.add(dashboardPanel, "dashboard");
+        cards.add(transferPanel, "transfer");
+        cards.add(statementPanel, "statement");
+        add(cards, BorderLayout.CENTER);
 
-        add(connectionControls, BorderLayout.NORTH);
-        add(new JScrollPane(conversationArea), BorderLayout.CENTER);
-        add(messageControls, BorderLayout.SOUTH);
-        setConnectedControls(false);
-
+        disconnectButton.setEnabled(false);
         connectButton.addActionListener(event -> connect());
-        disconnectButton.addActionListener(event -> disconnect());
-        sendButton.addActionListener(event -> sendMessage());
-        messageField.addActionListener(event -> sendMessage());
+        disconnectButton.addActionListener(event -> {
+            connection.disconnect();
+            statusLabel.setText("Disconnected");
+            connectButton.setEnabled(true);
+            disconnectButton.setEnabled(false);
+            hostField.setEnabled(true);
+            portField.setEnabled(true);
+            showLogin();
+        });
         addWindowListener(new java.awt.event.WindowAdapter() {
             @Override
             public void windowClosing(java.awt.event.WindowEvent event) {
-                closing = true;
-                closeSocket();
+                connection.disconnect();
                 dispose();
             }
         });
-    }
-
-    public static void main(String[] args) {
-        SwingUtilities.invokeLater(() -> new Client().setVisible(true));
+        showLogin();
     }
 
     private void connect() {
@@ -86,152 +87,102 @@ public class Client extends JFrame {
         final int port;
         try {
             port = Integer.parseInt(portField.getText().trim());
-            if (host.isEmpty() || port < 1 || port > 65535) {
-                throw new NumberFormatException("Enter a host and a port from 1 to 65535");
-            }
+            if (host.isEmpty() || port < 1 || port > 65535)
+                throw new NumberFormatException("Use a port from 1 to 65535");
         } catch (NumberFormatException e) {
-            appendConversation("Invalid connection settings: " + e.getMessage());
+            JOptionPane.showMessageDialog(this, "Invalid connection settings: " + e.getMessage(),
+                    "Connection", JOptionPane.ERROR_MESSAGE);
             return;
         }
-
         connectButton.setEnabled(false);
-        hostField.setEnabled(false);
-        portField.setEnabled(false);
         statusLabel.setText("Connecting...");
-
-        new SwingWorker<Socket, Void>() {
+        new SwingWorker<Void, Void>() {
             @Override
-            protected Socket doInBackground() throws IOException {
-                return new Socket(host, port);
+            protected Void doInBackground() throws IOException {
+                connection.connect(host, port);
+                return null;
             }
 
             @Override
             protected void done() {
                 try {
-                    Socket connectedSocket = get();
-                    if (closing) {
-                        connectedSocket.close();
-                        return;
-                    }
-
-                    socket = connectedSocket;
-                    serverInput = new BufferedReader(
-                            new InputStreamReader(socket.getInputStream()));
-                    serverOutput = new PrintWriter(socket.getOutputStream(), true);
-                    setConnectedControls(true);
+                    get();
                     statusLabel.setText("Connected");
-                    appendConversation("Connected to " + host + ":" + port);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    connectionFailed("Connection was interrupted");
-                } catch (ExecutionException e) {
+                    disconnectButton.setEnabled(true);
+                    hostField.setEnabled(false);
+                    portField.setEnabled(false);
+                } catch (Exception e) {
+                    connectButton.setEnabled(true);
+                    statusLabel.setText("Disconnected");
                     Throwable cause = e.getCause();
-                    connectionFailed("Could not connect: " + cause.getMessage());
-                } catch (IOException e) {
-                    closeSocket();
-                    connectionFailed("Could not open connection streams: "
-                            + e.getMessage());
+                    JOptionPane.showMessageDialog(Client.this,
+                            "Could not connect: " + (cause == null ? e.getMessage() : cause.getMessage()),
+                            "Connection", JOptionPane.ERROR_MESSAGE);
                 }
             }
         }.execute();
     }
 
-    private void sendMessage() {
-        String message = messageField.getText();
-        if (message.trim().isEmpty() || socket == null) {
-            return;
-        }
-
-        Socket currentSocket = socket;
-        BufferedReader currentInput = serverInput;
-        PrintWriter currentOutput = serverOutput;
-        setSendingControls(true);
-
-        new SwingWorker<String, Void>() {
-            @Override
-            protected String doInBackground() throws IOException {
-                currentOutput.println(message);
-                if (currentOutput.checkError()) {
-                    throw new IOException("Failed to send message");
-                }
-                String response = currentInput.readLine();
-                if (response == null) {
-                    throw new IOException("Server closed the connection");
-                }
-                return response;
-            }
-
-            @Override
-            protected void done() {
-                try {
-                    appendConversation("You: " + message);
-                    appendConversation("Server: " + get());
-                    messageField.setText("");
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    appendConversation("Message receive was interrupted");
-                } catch (ExecutionException e) {
-                    appendConversation("Communication error: "
-                            + e.getCause().getMessage());
-                    if (socket == currentSocket) {
-                        closeSocket();
-                        setConnectedControls(false);
-                        statusLabel.setText(DISCONNECTED_STATUS);
-                    }
-                } finally {
-                    if (socket == currentSocket) {
-                        setSendingControls(false);
-                    }
-                }
-            }
-        }.execute();
+    public ClientConnection getConnection() {
+        return connection;
     }
 
-    private void disconnect() {
-        closeSocket();
-        setConnectedControls(false);
-        statusLabel.setText(DISCONNECTED_STATUS);
-        appendConversation(DISCONNECTED_STATUS);
+    public boolean isConnected() {
+        return connection.isConnected();
     }
 
-    private void closeSocket() {
-        if (socket != null) {
-            try {
-                socket.close();
-            } catch (IOException e) {
-                appendConversation("Error closing connection: " + e.getMessage());
-            } finally {
-                socket = null;
-                serverInput = null;
-                serverOutput = null;
-            }
-        }
+    public String getAccountNumber() {
+        return accountNumber;
     }
 
-    private void connectionFailed(String message) {
-        appendConversation(message);
-        if (!closing) {
-            setConnectedControls(false);
-            statusLabel.setText(DISCONNECTED_STATUS);
-        }
+    public void showLogin() {
+        accountNumber = null;
+        cardLayout.show(cards, "login");
     }
 
-    private void setConnectedControls(boolean connected) {
-        connectButton.setEnabled(!connected);
-        disconnectButton.setEnabled(connected);
-        hostField.setEnabled(!connected);
-        portField.setEnabled(!connected);
-        messageField.setEnabled(connected);
-        sendButton.setEnabled(connected);
+    public void showDashboard(String accountNumber) {
+        this.accountNumber = accountNumber;
+        dashboardPanel.setAccount(accountNumber, null);
+        cardLayout.show(cards, "dashboard");
     }
 
-    private void setSendingControls(boolean sending) {
-        messageField.setEnabled(!sending);
-        sendButton.setEnabled(!sending);
-        disconnectButton.setEnabled(!sending);
+    public void showDashboard(String accountNumber, String accountName) {
+        this.accountNumber = accountNumber;
+        dashboardPanel.setAccount(accountNumber, accountName);
+        cardLayout.show(cards, "dashboard");
     }
 
-    private void appendConversation(String message) {
-        conversationArea.append(message + System.lineSeparator());
+    public void showDashboardCard() {
+        if (accountNumber != null) dashboardPanel.refresh();
+        cardLayout.show(cards, "dashboard");
+    }
+
+    public void showTransfer(boolean transfer) {
+        transferPanel.configure(transfer);
+        cardLayout.show(cards, "transfer");
+    }
+
+    public void showStatement() {
+        statementPanel.refresh();
+        cardLayout.show(cards, "statement");
+    }
+
+    public void handleCommunicationError(Exception exception) {
+        Throwable cause = exception.getCause();
+        String message = cause == null ? exception.getMessage() : cause.getMessage();
+        if (message == null || message.isBlank()) message = "Communication error";
+        JOptionPane.showMessageDialog(this, message, "Communication error",
+                JOptionPane.ERROR_MESSAGE);
+        connection.disconnect();
+        statusLabel.setText("Disconnected");
+        connectButton.setEnabled(true);
+        disconnectButton.setEnabled(false);
+        hostField.setEnabled(true);
+        portField.setEnabled(true);
+        showLogin();
+    }
+
+    public static void main(String[] args) {
+        SwingUtilities.invokeLater(() -> new Client().setVisible(true));
     }
 }

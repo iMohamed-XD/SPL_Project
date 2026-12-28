@@ -1,4 +1,4 @@
-# Banking Client/Server Project Guide
+ # Banking Client/Server Project Guide
 
 This README is a class-by-class guide for the Java banking project. The project has two programs: a Swing client and a multithreaded server. The client displays screens and sends requests. The server validates requests, applies banking rules, and reads or updates the data files.
 
