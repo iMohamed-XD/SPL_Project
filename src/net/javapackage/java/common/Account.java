@@ -2,8 +2,10 @@ package net.javapackage.java.common;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.io.Serializable;
 
-public class Account {
+public class Account implements Serializable {
+    private static final long serialVersionUID = 1L;
     private String fullName;
     private String accountNumber;
     private BigDecimal balance;
